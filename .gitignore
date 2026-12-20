@@ -1,0 +1,23 @@
+# Environment variables - DO NOT COMMIT
+.env
+
+# Local databases
+*.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.ipynb_checkpoints/
+
+# venv
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# Instance folder (created at runtime)
+instance/
