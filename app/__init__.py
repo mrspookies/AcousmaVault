@@ -8,6 +8,9 @@ from .config import BaseConfig, DevelopmentConfig, TestingConfig, ProductionConf
 db = SQLAlchemy()
 migrate = Migrate()
 
+# Import models so SQLAlchemy knows about them
+from .models import User, SoundAsset
+
 def create_app(config_name=None):
     app = Flask(__name__)
 
@@ -29,5 +32,9 @@ def create_app(config_name=None):
     # Register blueprints
     from .routes import main_bp
     app.register_blueprint(main_bp)
+
+    # Register local-only CLI commands (not exposed over HTTP)
+    from .cli import register_cli
+    register_cli(app)
 
     return app

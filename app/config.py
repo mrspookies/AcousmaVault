@@ -12,6 +12,8 @@ class BaseConfig:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # JWT settings - single authoritative env var
     JWT_SECRET_KEY = os.getenv('JWT_SECRET', 'dev-secret-must-change')
+    # Token lifetime in seconds (used by JWT issuance)
+    JWT_ACCESS_TOKEN_LIFETIME_SECONDS = 3600  # 1 hour for production
     INTERNAL_SERVICE_TOKEN = os.getenv('INTERNAL_SERVICE_TOKEN', 'dev-internal-token')
 
 
