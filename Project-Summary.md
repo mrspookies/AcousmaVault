@@ -111,25 +111,36 @@
 - **Docker Desktop**: installed and running (Docker 29.10.2); local image `soundsnap:latest` (base `python:3.12-slim`), container runs gunicorn on port 8000 via `--env-file .env`
 
 ## Docker (verified 2026-12-24)
-- `Dockerfile` (repo root, branch `unit-4-docker`): `FROM python:3.12-slim` → `WORKDIR /app` → `COPY requirements.txt .` → `RUN pip install --no-cache-dir -r requirements.txt` → `COPY app/ ./app/` → `ENV PORT=8000` → `EXPOSE 8000` → `CMD gunicorn -w 4 -b 0.0.0.0:${PORT} "app:create_app()"` (shell-form CMD kept so `${PORT}` expands; Docker build emits only the harmless JSONArgsRecommended warning)
+- `Dockerfile` (repo root, branch `unit-4-docker`): `FROM python:3.12-slim` → `WORKDIR /app` → `COPY requirements.txt .` → `RUN pip install --no-cache-dir -r requirements.txt` → `COPY app/ ./app/` → `COPY migrations/ ./migrations/` → `ENV PORT=8000` → `EXPOSE 8000` → `CMD gunicorn -w 4 -b 0.0.0.0:${PORT} "app:create_app()"` (shell-form CMD kept so `${PORT}` expands; Docker build emits only the harmless JSONArgsRecommended warning)
 - `.dockerignore`: excludes `__pycache__/`, `*.pyc`, `*.pyo`, `*.pyd`, `*$py.class`, `venv/`, `.env`, `.env.*`, `.git/`, `.github/`, `*.log`, `tests/`, `docs/`, `*.md`, `*.db`, `*.sqlite`; does NOT exclude `Dockerfile`/`docker-compose.yml` (comment-only learning line removed)
-- `requirements.txt` gained `gunicorn==23.0.0` (was missing even though CMD used gunicorn; file is UTF-16 LE, appended UTF-16-safe; pip added transitive `packaging==26.4`)
+- `requirements.txt` gained `gunicorn==23.0.0` (was missing even though CMD used gunicorn), then `psycopg2-binary==2.9.10` for Postgres (file is UTF-16 LE, appended UTF-16-safe; pip added transitive `packaging==26.4`)
 - `COPY app/ ./app/` (not `COPY app/ .`) because `app/` is a top-level package with `app/__init__.py` defining `create_app()`, so gunicorn's `app:create_app()` resolves `/app/app/__init__.py`
 - `docker --version`: 29.10.2 build 57d3ebc; `docker ps` initially empty (Docker Desktop running)
 - Build: `docker build -t soundsnap:latest .` succeeded, image `docker.io/library/soundsnap:latest` (base digest `python:3.12-slim@sha256:df5f432e...`)
 - Run (detached): `docker run -d --env-file .env -p 8000:8000 --name soundsnap-container soundsnap:latest` → container `91d0d186c716`, Up, `0.0.0.0:8000->8000/tcp, [::]:8000->8000/tcp`
 - `.env` keys present: `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `DATABASE_URL` (sqlite path, redacted), `FLASK_ENV=development`; no `PORT` (Dockerfile default 8000 used); note `app/config.py` reads `JWT_SECRET` (not `JWT_SECRET_KEY`)
 - Health check: `curl.exe -s -i http://localhost:8000/health` → `HTTP/1.1 200 OK`, `Server: gunicorn`, body `{"status": "healthy"}`; gunicorn logs show 23.0.0 listening on `0.0.0.0:8000`, sync worker, 4 workers booted (pids 8–11), no errors
-- Caveat: image only contains `app/` + installed deps (no `migrations/`, `instance/`), so SQLite DB path in `DATABASE_URL` is created fresh/absent inside the container unless mounted as a volume; health endpoint does not touch the DB
+- Caveat: standalone image contains `app/` + `migrations/` + installed deps (no `instance/`), so SQLite DB path in `DATABASE_URL` is created fresh/absent inside the container unless mounted as a volume; health endpoint does not touch the DB
 - Lesson/context file `Docker-Project.md` is untracked in repo root
 
+## Docker Compose + Postgres (verified 2026-12-24)
+- Design choice: local dev stays on SQLite (`DATABASE_URL=sqlite:///dev.db` in `.env`); Compose overrides `web` `DATABASE_URL` to Postgres via `postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}` — `app/config.py` already reads `DATABASE_URL`, so no factory/routes changes
+- `docker-compose.yml`: services `web` (`build: .`, `image: soundsnap:latest`, `ports: "8000:8000"`, `env_file: .env`, `environment` override for `DATABASE_URL` + `PORT: "8000"`, `depends_on: db: condition: service_healthy`) and `db` (`image: postgres:16`, `POSTGRES_USER/PASSWORD/DB` from Compose interpolation of `.env`, volume `db_data:/var/lib/postgresql/data`, healthcheck `pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -p 5432`, interval 5s/timeout 5s/retries 5/start_period 5s); top-level named volume `db_data`
+- `.env` / `.env.example` gained `POSTGRES_USER=soundsnap`, `POSTGRES_PASSWORD=<generated locally, not recorded>`, `POSTGRES_DB=soundsnap`; `.env` was converted from UTF-16 LE to UTF-8 (no BOM) because Compose rejected UTF-16; `.env` still git-ignored; `.env.example` values are empty/placeholder and includes `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `DATABASE_URL`, `FLASK_ENV=development`, `POSTGRES_*`
+- Driver gotcha: SQLAlchemy 2.1 maps bare `postgresql://` to psycopg 3 (`ModuleNotFoundError: No module named 'psycopg'` in workers); fixed by using `postgresql+psycopg2://` with `psycopg2-binary`
+- Verified: `docker compose up -d --build` → `soundsnap-db-1` and `soundsnap-web-1`; `docker compose exec -T web flask --app "app:create_app()" db upgrade` applied `-> 7bc0671f50d8` then `7bc0671f50d8 -> 31fd54927ee3` on `PostgresqlImpl`; `curl.exe -s -i http://localhost:8000/health` → 200 `{"status":"healthy"}`; `depends_on` observed waiting: db Healthy → web Starting
+- Volume persistence proof: registered `composecheck` on fresh Postgres volume (id 1), logged in, `POST /assets` created `Compose-Volume-Check-12345` (id 1, owner_id 1, draft/human); `GET /assets` before → total 1; `docker compose down` + `docker compose up -d` (named volume kept) → same JWT `GET /assets` still returns identical asset (total 1); note `docker compose down -v` would wipe it
+- README: added "Docker Compose (Postgres)" section (prereqs, `.env` setup, `compose up -d --build`, one-time `db upgrade`, health check, PowerShell curl.exe register→login→POST /assets→GET /assets smoke flow) plus `POSTGRES_*` rows in env var table
+- Git hygiene verified: `.env` untracked and ignored (`.gitignore:2:.env`); `.env.example` tracked with placeholders only; no secrets in `git status`
+- Pytest status: no pytest suite exists yet (`test_app.py`/`test_routes.py` are plain smoke scripts, untracked `test_curl.py`/`test_jwt.py` are scratch); `pytest` is not installed in `venv`, `E:\SpookyVault\.venv`, or the `web` container (`No module named pytest`), so "run pytest against Compose" is blocked pending a real test suite + dev dependency
+
 ## Current git state
-- On branch `unit-4-docker` (branched from `unit-2-user-model` at `8c5aa79`), HEAD still `8c5aa79`; no Unit 4 commits yet; three unit-2 commits exist:
+- On branch `unit-4-docker`, HEAD `0d5adf8` "Add Docker Compose stack with Postgres and update docs" (10 files: `.dockerignore`, `Dockerfile`, `docker-compose.yml`, `requirements.txt`, `.env.example`, `README.md`, `Project-Summary.md`, `app/__init__.py`, `app/models.py`, `app/routes/__init__.py`); three unit-2 commits exist before it:
   - `b541ed9` Add User and SoundAsset models, role migration, and admin CLI
   - `1633227` Add register, login, JWT guard, profile, and admin routes
   - `8c5aa79` Add README setup docs and project summary notes
 - Earlier history: `07c19ab` Initial structure → `5836ee0` README → `d84f2ac` Merge branch → `9bce7d7` Add /health (`main` is at `9bce7d7`; `origin/main` at `07c19ab`; nothing pushed yet)
-- Uncommitted: `app/models.py` (relationship additions), `app/__init__.py` (app-wide JSON error handlers), `app/routes/__init__.py` (owner-scoped asset CRUD + `GET /assets` pagination), `requirements.txt` (added gunicorn), and this summary; untracked: `Dockerfile`, `.dockerignore`, `Docker-Project.md`, `.serena/`, and ad-hoc scratch scripts `test_curl.py`, `test_jwt.py` (intentionally left out of commits — hardcoded local path/dev passwords)
+- Untracked (intentionally left out of commit): `.serena/`, `Docker-Project.md`, `test_curl.py`, `test_jwt.py` (scratch scripts with hardcoded local path/dev passwords); this summary edit after the commit is uncommitted
 - Stray `app/routes/_/` duplicate was deleted; raw dev secret values were redacted from this summary before committing
 - `.env`, `instance/`, `venv/`, `__pycache__/` are ignored via `.gitignore`
 
@@ -143,4 +154,4 @@
 - Git: branch `unit-2-user-model`, HEAD `8c5aa79`; uncommitted `Project-Summary.md`, `app/__init__.py`, `app/models.py`, `app/routes/__init__.py`; untracked `test_curl.py`, `test_jwt.py`; nothing pushed
 
 ## Next step
-All curl-based lesson slices and the Docker image → container → health-check loop are verified (container `soundsnap-container` still running on port 8000). Next: add `docker-compose.yml` / volume mount for `instance/dev.db` + `migrations/`, commit the Unit 4 Docker work, then add automated pytest coverage for the auth + asset ownership/error/pagination contracts and a status/lock workflow; optionally split routes into auth/assets/ops blueprints and enable SQLite `PRAGMA foreign_keys` on app connections.
+Docker image, Compose + Postgres stack, migrations, health endpoint, volume persistence, README flow, and git hygiene are verified and committed at `0d5adf8` on `unit-4-docker`. Next: add a real pytest suite (health, auth 401/403, asset CRUD/ownership/error/pagination) plus `pytest` dev dependency and run it against the Compose Postgres DB; then commit the updated summary; optionally a status/lock workflow, blueprint split (auth/assets/ops), and SQLite `PRAGMA foreign_keys` on app connections. Compose stack currently running (`soundsnap-web-1`, `soundsnap-db-1` healthy).
