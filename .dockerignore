@@ -1,0 +1,27 @@
+# .dockerignore for SoundSnap
+# ---------------------------
+# Skip junk that shouldn't go into the image:
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*$py.class
+
+# Skip virtual environments and bins
+venv/
+.env
+.env.*
+
+# Skip Git and CI artifacts
+.git/
+.github/
+*.log
+
+# Skip test files and docs (if any)
+tests/
+docs/
+*.md
+
+# Skip large binary blobs or anything not needed at runtime
+*.db
+*.sqlite

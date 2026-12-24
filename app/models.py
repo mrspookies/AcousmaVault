@@ -11,6 +11,8 @@ class User(db.Model):
     role = db.Column(db.String(32), nullable=False, default='user', server_default='user')
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
+    sound_assets = db.relationship('SoundAsset', back_populates='owner')
+
     def __repr__(self):
         return f'<User {self.username}>'
 
@@ -20,6 +22,7 @@ class SoundAsset(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     owner_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    owner = db.relationship('User', back_populates='sound_assets')
     title = db.Column(db.String(200), nullable=False)
     pack_name = db.Column(db.String(120), nullable=True)
     relative_path = db.Column(db.String(500), nullable=False)
